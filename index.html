@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="no">
+<head>
+  <meta charset="UTF-8">
+  <title>Elliot Riiser – Rizz Quest</title>
+  <style>
+    body {
+      margin: 0;
+      background: #111;
+      color: #fff;
+      font-family: sans-serif;
+      overflow: hidden;
+    }
+    #gameContainer {
+      position: relative;
+      width: 100vw;
+      height: 80vh;
+      background: #222;
+    }
+    canvas {
+      background: #333;
+      display: block;
+      margin: 0 auto;
+    }
+    #ui {
+      padding: 8px;
+      font-size: 14px;
+    }
+    #joystickArea {
+      position: fixed;
+      bottom: 10px;
+      left: 10px;
+      width: 140px;
+      height: 140px;
+      border-radius: 50%;
+      background: rgba(255,255,255,0.05);
+      touch-action: none;
+    }
+    #joystick {
+      position: absolute;
+      width: 60px;
+      height: 60px;
+      border-radius: 50%;
+      background: rgba(255,255,255,0.3);
+      top: 40px;
+      left: 40px;
+      pointer-events: none;
+    }
+    #inventory {
+      font-size: 12px;
+      max-height: 18vh;
+      overflow-y: auto;
+      background: #181818;
+      padding: 6px;
+    }
+  </style>
+</head>
+<body>
+  <div id="gameContainer">
+    <canvas id="gameCanvas" width="800" height="450"></canvas>
+    <div id="joystickArea">
+      <div id="joystick"></div>
+    </div>
+  </div>
+  <div id="ui">
+    <div>Rizz: <span id="rizzValue">0</span> | Rizz/s: <span id="rizzPerSec">0</span></div>
+    <div>Inventar:</div>
+    <div id="inventory"></div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+
+    const rizzValueEl = document.getElementById('rizzValue');
+    const rizzPerSecEl = document.getElementById('rizzPerSec');
+    const inventoryEl = document.getElementById('inventory');
+
+    let rizz = 0;
+    let rizzPerSec = 0;
+
+    const player = {
+      x: canvas.width / 2,
+      y: canvas.height / 2,
+      size: 30,
+      speed: 2.5,
+      color: '#4CAF50'
+    };
+
+    const baddies = [];
+    const inventory = [];
+
+    function spawnBaddie() {
+      const b = {
+        x: Math.random() * canvas.width,
+        y: Math.random() * canvas.height,
+        size: 20,
+        // “rizz‑nivå” – for lite eller for mye = fail, midt i sweet spot = suksess
+        rizzLevel: Math.random() * 100,
+        color: '#E91E63'
+      };
+      baddies.push(b);
+    }
+
+    // Spawn noen i starten
+    for (let i = 0; i < 5; i++) spawnBaddie();
+
+    // Joystick
+    const joystickArea = document.getElementById('joystickArea');
+    const joystick = document.getElementById('joystick');
+    let joystickActive = false;
+    let joyCenter = { x: 0, y: 0 };
+    let joyVector = { x: 0, y: 0 };
+
+    function getTouchPos(e) {
+      const rect = joystickArea.getBoundingClientRect();
+      const touch = e.touches[0];
+      return {
+        x: touch.clientX - rect.left,
+        y: touch.clientY - rect.top
+      };
+    }
+
+    joystickArea.addEventListener('touchstart', e => {
+      e.preventDefault();
+      joystickActive = true;
+      const rect = joystickArea.getBoundingClientRect();
+      joyCenter = { x: rect.width / 2, y: rect.height / 2 };
+    });
+
+    joystickArea.addEventListener('touchmove', e => {
+      e.preventDefault();
+      if (!joystickActive) return;
+      const pos = getTouchPos(e);
+      let dx = pos.x - joyCenter.x;
+      let dy = pos.y - joyCenter.y;
+      const maxDist = 50;
+      const dist = Math.hypot(dx, dy);
+      if (dist > maxDist) {
+        dx = (dx / dist) * maxDist;
+        dy = (dy / dist) * maxDist;
+      }
+      joystick.style.left = (joyCenter.x + dx - 30) + 'px';
+      joystick.style.top = (joyCenter.y + dy - 30) + 'px';
+      joyVector.x = dx / maxDist;
+      joyVector.y = dy / maxDist;
+    });
+
+    joystickArea.addEventListener('touchend', e => {
+      e.preventDefault();
+      joystickActive = false;
+      joyVector.x = 0;
+      joyVector.y = 0;
+      joystick.style.left = '40px';
+      joystick.style.top = '40px';
+    });
+
+    function updatePlayer() {
+      player.x += joyVector.x * player.speed;
+      player.y += joyVector.y * player.speed;
+
+      // Begrens til canvas
+      player.x = Math.max(player.size / 2, Math.min(canvas.width - player.size / 2, player.x));
+      player.y = Math.max(player.size / 2, Math.min(canvas.height - player.size / 2, player.y));
+    }
+
+    function checkCollisions() {
+      for (let i = baddies.length - 1; i >= 0; i--) {
+        const b = baddies[i];
+        const dist = Math.hypot(player.x - b.x, player.y - b.y);
+        if (dist < (player.size / 2 + b.size / 2)) {
+          // Sjekk rizz‑nivå
+          // Sweet spot: mellom 40 og 60
+          if (b.rizzLevel > 40 && b.rizzLevel < 60) {
+            // Lykkes → legg i inventar
+            const gain = Math.round(5 + Math.random() * 10);
+            const passive = +(0.2 + Math.random() * 0.8).toFixed(2);
+            inventory.push({
+              id: Date.now() + '_' + Math.random(),
+              baseRizz: gain,
+              passiveRizz: passive
+            });
+            rizz += gain;
+            rizzPerSec += passive;
+            updateInventoryUI();
+          } else {
+            // Feil rizz → liten straff
+            rizz = Math.max(0, rizz - 3);
+          }
+          baddies.splice(i, 1);
+          spawnBaddie();
+        }
+      }
+    }
+
+    function updateInventoryUI() {
+      inventoryEl.innerHTML = '';
+      inventory.forEach((item, index) => {
+        const div = document.createElement('div');
+        div.textContent = `#${index + 1} – +${item.baseRizz} rizz, +${item.passiveRizz}/s`;
+        inventoryEl.appendChild(div);
+      });
+      rizzValueEl.textContent = Math.floor(rizz);
+      rizzPerSecEl.textContent = rizzPerSec.toFixed(2);
+    }
+
+    // Passiv rizz per sekund
+    setInterval(() => {
+      rizz += rizzPerSec;
+      rizzValueEl.textContent = Math.floor(rizz);
+    }, 1000);
+
+    function draw() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      // Player
+      ctx.fillStyle = player.color;
+      ctx.beginPath();
+      ctx.arc(player.x, player.y, player.size / 2, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Baddies
+      baddies.forEach(b => {
+        ctx.fillStyle = b.color;
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, b.size / 2, 0, Math.PI * 2);
+        ctx.fill();
+      });
+    }
+
+    function loop() {
+      updatePlayer();
+      checkCollisions();
+      draw();
+      requestAnimationFrame(loop);
+    }
+
+    loop();
+  </script>
+</body>
+</html>
